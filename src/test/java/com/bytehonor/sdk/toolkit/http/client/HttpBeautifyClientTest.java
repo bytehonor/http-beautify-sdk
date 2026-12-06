@@ -1,12 +1,12 @@
 package com.bytehonor.sdk.toolkit.http.client;
 
-import static org.junit.Assert.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
 import java.util.HashMap;
 import java.util.Map;
 
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -30,7 +30,7 @@ public class HttpBeautifyClientTest {
             isOk = false;
         }
 
-        assertTrue("*testStartThread*", isOk);
+        assertTrue(isOk, "*testStartThread*");
     }
 
 //    @Test
@@ -50,6 +50,6 @@ public class HttpBeautifyClientTest {
             isOk = false;
             LOG.error("testDownload", e);
         }
-        assertTrue("testDownload", isOk);
+        assertTrue(isOk, "testDownload");
     }
 }

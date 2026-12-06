@@ -1,6 +1,6 @@
 package com.bytehonor.sdk.toolkit.http.client;
 
-import static org.junit.Assert.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
 import java.util.HashMap;
@@ -10,7 +10,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -32,7 +32,7 @@ public class OkHttpBeautifyClientTest {
             isOk = false;
         }
 
-        assertTrue("*testStartThread*", isOk);
+        assertTrue(isOk, "*testStartThread*");
     }
 
     // @Test
@@ -83,7 +83,7 @@ public class OkHttpBeautifyClientTest {
             isOk = false;
             LOG.error("testUpload", e);
         }
-        assertTrue("testUpload", isOk);
+        assertTrue(isOk, "testUpload");
     }
 
     // @Test
@@ -97,7 +97,7 @@ public class OkHttpBeautifyClientTest {
             isOk = false;
             LOG.error("testUpload", e);
         }
-        assertTrue("testDownload", isOk);
+        assertTrue(isOk, "testDownload");
     }
     
     @Test
@@ -117,7 +117,7 @@ public class OkHttpBeautifyClientTest {
             isOk = false;
             LOG.error("testDownload", e);
         }
-        assertTrue("testDownload", isOk);
+        assertTrue(isOk, "testDownload");
     }
     
     // @Test
@@ -134,6 +134,6 @@ public class OkHttpBeautifyClientTest {
             isOk = false;
         }
 
-        assertTrue("*testStartThread*", isOk);
+        assertTrue(isOk, "*testStartThread*");
     }
 }
