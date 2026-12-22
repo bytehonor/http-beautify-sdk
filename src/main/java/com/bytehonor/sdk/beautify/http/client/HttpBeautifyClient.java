@@ -2,7 +2,6 @@ package com.bytehonor.sdk.beautify.http.client;
 
 import java.io.File;
 import java.io.FileOutputStream;
-import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -24,7 +23,6 @@ import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.http.converter.multipart.MultipartHttpMessageConverter;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
-import org.springframework.util.StreamUtils;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriComponentsBuilder;
 
@@ -35,6 +33,8 @@ import com.bytehonor.sdk.beautify.http.exception.HttpBeautifyException;
  * Thread-safe HTTP client built on Spring {@link RestClient} with the JDK {@link HttpClient} as
  * default transport. Instances are immutable and safe to share across threads; use
  * {@link HttpBeautify} for static convenience methods backed by a shared default instance.
+ * 
+ * @author lijianqiang
  */
 public final class HttpBeautifyClient {
 
