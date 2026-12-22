@@ -1,6 +1,6 @@
-package com.bytehonor.sdk.toolkit.http.config;
+package com.bytehonor.sdk.beautify.http.config;
 
-public class HttpConfig {
+public class OkHttpConfig {
 
     private static final String USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36";
 
@@ -10,22 +10,6 @@ public class HttpConfig {
 
     private static final int CONNECT_POOL_MAX_PER_ROUTE = 1024;
 
-    /**
-     * socket超时时间
-     * 
-     */
-    private static final int SOCKET_TIMEOUT = 5 * 1000;
-
-    /**
-     * 连接超时时间
-     */
-    private static final int CONNECT_TIMEOUT = 5 * 1000;
-
-    /**
-     * 连接请求超时时间
-     */
-    private static final int CONNECT_REQUEST_TIMEOUT = 5 * 1000;
-
     private String userAgent;
 
     private int maxIdle;
@@ -34,27 +18,21 @@ public class HttpConfig {
 
     private int connectPollMaxPerRoute;
 
-    private int socketTimeout;
+    private int connectTimeoutSeconds;
 
-    private int connectTimeout;
-
-    private int connectRequestTimeout;
-
-    private HttpConfig() {
+    private OkHttpConfig() {
         this.userAgent = USER_AGENT;
         this.maxIdle = MAX_IDLE;
         this.connectPollMaxTotal = CONNECT_POOL_MAX_TOTAL;
         this.connectPollMaxPerRoute = CONNECT_POOL_MAX_PER_ROUTE;
-        this.socketTimeout = SOCKET_TIMEOUT;
-        this.connectTimeout = CONNECT_TIMEOUT;
-        this.connectRequestTimeout = CONNECT_REQUEST_TIMEOUT;
+        this.connectTimeoutSeconds = 5;
     }
 
     private static class LazyHolder {
-        private static HttpConfig SINGLE = new HttpConfig();
+        private static OkHttpConfig SINGLE = new OkHttpConfig();
     }
 
-    public static HttpConfig config() {
+    public static OkHttpConfig config() {
         return LazyHolder.SINGLE;
     }
 
@@ -90,28 +68,12 @@ public class HttpConfig {
         this.connectPollMaxPerRoute = connectPollMaxPerRoute;
     }
 
-    public int getSocketTimeout() {
-        return socketTimeout;
+    public int getConnectTimeoutSeconds() {
+        return connectTimeoutSeconds;
     }
 
-    public void setSocketTimeout(int socketTimeout) {
-        this.socketTimeout = socketTimeout;
-    }
-
-    public int getConnectTimeout() {
-        return connectTimeout;
-    }
-
-    public void setConnectTimeout(int connectTimeout) {
-        this.connectTimeout = connectTimeout;
-    }
-
-    public int getConnectRequestTimeout() {
-        return connectRequestTimeout;
-    }
-
-    public void setConnectRequestTimeout(int connectRequestTimeout) {
-        this.connectRequestTimeout = connectRequestTimeout;
+    public void setConnectTimeoutSeconds(int connectTimeoutSeconds) {
+        this.connectTimeoutSeconds = connectTimeoutSeconds;
     }
 
 }

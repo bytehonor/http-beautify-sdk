@@ -1,4 +1,4 @@
-package com.bytehonor.sdk.toolkit.http.client;
+package com.bytehonor.sdk.beautify.http.client;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.bytehonor.sdk.toolkit.http.exception.HttpToolkitException;
+import com.bytehonor.sdk.beautify.http.exception.HttpBeautifyException;
 
 public class HttpBeautifyClientTest {
 
@@ -25,7 +25,7 @@ public class HttpBeautifyClientTest {
             headers.put("User-Agent", "Second");
             String html = HttpBeautifyClient.get("https://vue.bytehonor.com", null, headers);
             LOG.info("html:{}", html);
-        } catch (HttpToolkitException e) {
+        } catch (HttpBeautifyException e) {
             LOG.error("xxxx", e);
             isOk = false;
         }
