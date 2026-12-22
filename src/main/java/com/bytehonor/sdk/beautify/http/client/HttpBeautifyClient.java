@@ -30,9 +30,10 @@ import com.bytehonor.sdk.beautify.http.config.HttpBeautifyConfig;
 import com.bytehonor.sdk.beautify.http.exception.HttpBeautifyException;
 
 /**
- * Thread-safe HTTP client built on Spring {@link RestClient} with the JDK {@link HttpClient} as
- * default transport. Instances are immutable and safe to share across threads; use
- * {@link HttpBeautify} for static convenience methods backed by a shared default instance.
+ * Thread-safe HTTP client built on Spring {@link RestClient} with the JDK
+ * {@link HttpClient} as default transport. Instances are immutable and safe to
+ * share across threads; use {@link HttpBeautify} for static convenience methods
+ * backed by a shared default instance.
  * 
  * @author lijianqiang
  */
@@ -93,7 +94,8 @@ public final class HttpBeautifyClient {
             requestFactory = jdkFactory;
         }
         builder.requestFactory(requestFactory);
-        // Ensure multipart uploads work without requiring Jackson/XML converters on the classpath
+        // Ensure multipart uploads work without requiring Jackson/XML converters on the
+        // classpath
         builder.configureMessageConverters(clientBuilder -> clientBuilder.configureMessageConvertersList(converters -> {
             converters.removeIf(converter -> converter instanceof MultipartHttpMessageConverter);
             converters.add(0, new MultipartHttpMessageConverter());
@@ -136,8 +138,8 @@ public final class HttpBeautifyClient {
 
     private String execute(String method, String url, RestClient.RequestHeadersSpec<?> spec) {
         try {
-            String body = spec.retrieve().onStatus((HttpStatusCode status) -> status.is2xxSuccessful() == false,
-                    (request, response) -> {
+            String body = spec.retrieve()
+                    .onStatus((HttpStatusCode status) -> status.is2xxSuccessful() == false, (request, response) -> {
                         int statusCode = response.getStatusCode().value();
                         LOG.error("statusCode:{}, method:{}, url:{}", statusCode, method, url);
                         throw new HttpBeautifyException(String.valueOf(statusCode));
@@ -157,22 +159,21 @@ public final class HttpBeautifyClient {
     /**
      * 不传递参数的 GET 请求。
      */
-    public String get(String url) throws HttpBeautifyException {
+    public String get(String url) {
         return get(url, null, null);
     }
 
     /**
      * 传递参数的 GET 请求。
      */
-    public String get(String url, Map<String, String> params) throws HttpBeautifyException {
+    public String get(String url, Map<String, String> params) {
         return get(url, params, null);
     }
 
     /**
      * 传递参数，且传递请求头的 GET 请求。
      */
-    public String get(String url, Map<String, String> params, Map<String, String> headers)
-            throws HttpBeautifyException {
+    public String get(String url, Map<String, String> params, Map<String, String> headers) {
         URI uri = buildUri(url, params);
         RestClient.RequestHeadersSpec<?> spec = restClient.get().uri(uri);
         applyHeaders(spec, headers, null);
@@ -182,15 +183,14 @@ public final class HttpBeautifyClient {
     /**
      * 传递参数的 postForm 请求。
      */
-    public String postForm(String url, Map<String, String> params) throws HttpBeautifyException {
+    public String postForm(String url, Map<String, String> params) {
         return postForm(url, params, null);
     }
 
     /**
      * 传递参数，且传递请求头的 postForm 请求。
      */
-    public String postForm(String url, Map<String, String> params, Map<String, String> headers)
-            throws HttpBeautifyException {
+    public String postForm(String url, Map<String, String> params, Map<String, String> headers) {
         URI uri = buildUri(url, null);
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         if (params != null && params.isEmpty() == false) {
@@ -256,20 +256,19 @@ public final class HttpBeautifyClient {
         return execute("PUT", uri.toString(), spec);
     }
 
-    public String uploadMedia(String url, Map<String, String> params, File file) throws HttpBeautifyException {
+    public String uploadMedia(String url, Map<String, String> params, File file) {
         return upload(url, params, file, "media");
     }
 
-    public String uploadPic(String url, Map<String, String> params, File file) throws HttpBeautifyException {
+    public String uploadPic(String url, Map<String, String> params, File file) {
         return upload(url, params, file, "pic");
     }
 
-    public String uploadFile(String url, Map<String, String> params, File file) throws HttpBeautifyException {
+    public String uploadFile(String url, Map<String, String> params, File file) {
         return upload(url, params, file, "file");
     }
 
-    public String upload(String url, Map<String, String> params, File file, String fileKey)
-            throws HttpBeautifyException {
+    public String upload(String url, Map<String, String> params, File file, String fileKey) {
         Objects.requireNonNull(fileKey, "fileKey");
         URI uri = buildUri(url, null);
         MultiValueMap<String, Object> parts = new LinkedMultiValueMap<>();

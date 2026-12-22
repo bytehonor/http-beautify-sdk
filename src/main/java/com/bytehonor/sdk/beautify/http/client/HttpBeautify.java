@@ -3,12 +3,13 @@ package com.bytehonor.sdk.beautify.http.client;
 import java.io.File;
 import java.util.Map;
 
-import com.bytehonor.sdk.beautify.http.exception.HttpBeautifyException;
-
 /**
- * Static convenience facade backed by a shared {@link HttpBeautifyClient} using default settings.
- * For custom timeouts, User-Agent, request factory or interceptors, create an
- * {@link HttpBeautifyClient} through {@link HttpBeautifyClient#builder()}.
+ * Static convenience facade backed by a shared {@link HttpBeautifyClient} using
+ * default settings. For custom timeouts, User-Agent, request factory or
+ * interceptors, create an {@link HttpBeautifyClient} through
+ * {@link HttpBeautifyClient#builder()}.
+ * 
+ * @author lijianqiang
  */
 public final class HttpBeautify {
 
@@ -23,25 +24,23 @@ public final class HttpBeautify {
         return Holder.DEFAULT;
     }
 
-    public static String get(String url) throws HttpBeautifyException {
+    public static String get(String url) {
         return self().get(url);
     }
 
-    public static String get(String url, Map<String, String> params) throws HttpBeautifyException {
+    public static String get(String url, Map<String, String> params) {
         return self().get(url, params);
     }
 
-    public static String get(String url, Map<String, String> params, Map<String, String> headers)
-            throws HttpBeautifyException {
+    public static String get(String url, Map<String, String> params, Map<String, String> headers) {
         return self().get(url, params, headers);
     }
 
-    public static String postForm(String url, Map<String, String> params) throws HttpBeautifyException {
+    public static String postForm(String url, Map<String, String> params) {
         return self().postForm(url, params);
     }
 
-    public static String postForm(String url, Map<String, String> params, Map<String, String> headers)
-            throws HttpBeautifyException {
+    public static String postForm(String url, Map<String, String> params, Map<String, String> headers) {
         return self().postForm(url, params, headers);
     }
 
@@ -77,23 +76,19 @@ public final class HttpBeautify {
         return self().putJson(url, json, headers);
     }
 
-    public static String uploadMedia(String url, Map<String, String> params, File file)
-            throws HttpBeautifyException {
+    public static String uploadMedia(String url, Map<String, String> params, File file) {
         return self().uploadMedia(url, params, file);
     }
 
-    public static String uploadPic(String url, Map<String, String> params, File file)
-            throws HttpBeautifyException {
+    public static String uploadPic(String url, Map<String, String> params, File file) {
         return self().uploadPic(url, params, file);
     }
 
-    public static String uploadFile(String url, Map<String, String> params, File file)
-            throws HttpBeautifyException {
+    public static String uploadFile(String url, Map<String, String> params, File file) {
         return self().uploadFile(url, params, file);
     }
 
-    public static String upload(String url, Map<String, String> params, File file, String fileKey)
-            throws HttpBeautifyException {
+    public static String upload(String url, Map<String, String> params, File file, String fileKey) {
         return self().upload(url, params, file, fileKey);
     }
 

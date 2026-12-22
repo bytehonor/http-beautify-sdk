@@ -14,11 +14,12 @@ import org.springframework.web.client.RestClient;
  * {@code JdkClientHttpRequestFactory}. Callers that need advanced connection pooling, proxy or TLS
  * control can supply an Apache HttpClient 5 based {@code HttpComponentsClientHttpRequestFactory}
  * themselves via {@link Builder#requestFactory(ClientHttpRequestFactory)}.</p>
+ * 
+ * @author lijianqiang
  */
 public final class HttpBeautifyConfig {
 
-    public static final String DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36";
+    public static final String DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36";
 
     public static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(5);
 
