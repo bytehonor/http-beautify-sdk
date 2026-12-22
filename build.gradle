@@ -7,7 +7,9 @@ group = 'com.bytehonor.sdk'
 version = '1.0.4'
 
 java {
-    sourceCompatibility = 17
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
     withSourcesJar()
 }
 
@@ -16,27 +18,27 @@ repositories {
 }
 
 dependencies {
-    api("org.apache.httpcomponents:httpclient:4.5.14")
-    api("org.apache.httpcomponents:httpmime:4.5.14")
-    api("org.apache.httpcomponents:httpcore:4.4.16")
-    api('com.squareup.okhttp3:okhttp:5.5.1')
-    api('com.squareup.okhttp3:logging-interceptor:5.5.1')
-    implementation('org.slf4j:slf4j-api:2.0.20')
-    implementation('ch.qos.logback:logback-classic:1.6.6')
-    testImplementation('org.junit.jupiter:junit-jupiter:6.1.3')
-    testRuntimeOnly('org.junit.platform:junit-platform-launcher:6.1.3')
+    api 'org.apache.httpcomponents:httpclient:4.5.14'
+    api 'org.apache.httpcomponents:httpmime:4.5.14'
+    api 'org.apache.httpcomponents:httpcore:4.4.16'
+    api 'com.squareup.okhttp3:okhttp:5.5.1'
+    api 'com.squareup.okhttp3:logging-interceptor:5.5.1'
+    implementation 'org.slf4j:slf4j-api:2.0.20'
+    testRuntimeOnly 'ch.qos.logback:logback-classic:1.6.6'
+    testImplementation 'org.junit.jupiter:junit-jupiter:6.1.3'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:6.1.3'
 }
 
-test {
+tasks.named('test') {
     useJUnitPlatform {
         // 默认只跑纯逻辑用例；加 -PallTests 才跑 network / benchmark / slow
-        if (project.hasProperty('allTests') == false) {
+        if (!project.hasProperty('allTests')) {
             excludeTags 'network', 'benchmark', 'slow'
         }
     }
 }
 
-jar {
+tasks.named('jar') {
     manifest {
         attributes('Implementation-Title': project.name,
                    'Implementation-Version': project.version)
@@ -51,15 +53,16 @@ publishing {
     }
     repositories {
         maven {
-            url = "https://maven.huajietaojin.cn/repository/bytehonor/"
+            name = 'bytehonor'
+            url = uri("https://maven.huajietaojin.cn/repository/bytehonor/")
             credentials {
-                username 'bytehonor'
-                password 'permit'
+                username = providers.gradleProperty('bytehonorRepoUsername').get()
+                password = providers.gradleProperty('bytehonorRepoPassword').get()
             }
         }
     }
 }
 
-tasks.withType(JavaCompile) {
+tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
