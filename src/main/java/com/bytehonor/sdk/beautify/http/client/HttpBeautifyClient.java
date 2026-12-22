@@ -4,378 +4,372 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.UnsupportedEncodingException;
-import java.nio.charset.Charset;
-import java.util.ArrayList;
-import java.util.List;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
+import java.util.function.Consumer;
 
-import org.apache.http.HttpEntity;
-import org.apache.http.HttpResponse;
-import org.apache.http.NameValuePair;
-import org.apache.http.StatusLine;
-import org.apache.http.client.config.RequestConfig;
-import org.apache.http.client.entity.UrlEncodedFormEntity;
-import org.apache.http.client.methods.CloseableHttpResponse;
-import org.apache.http.client.methods.HttpGet;
-import org.apache.http.client.methods.HttpPost;
-import org.apache.http.client.methods.HttpUriRequest;
-import org.apache.http.entity.StringEntity;
-import org.apache.http.impl.client.CloseableHttpClient;
-import org.apache.http.impl.client.HttpClientBuilder;
-import org.apache.http.impl.conn.PoolingHttpClientConnectionManager;
-import org.apache.http.message.BasicNameValuePair;
-import org.apache.http.util.EntityUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.ClientHttpRequestFactory;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.http.converter.multipart.MultipartHttpMessageConverter;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
+import org.springframework.util.StreamUtils;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.util.UriComponentsBuilder;
 
-import com.bytehonor.sdk.beautify.http.config.HttpConfig;
+import com.bytehonor.sdk.beautify.http.config.HttpBeautifyConfig;
 import com.bytehonor.sdk.beautify.http.exception.HttpBeautifyException;
 
-
 /**
- * @author lijianqiang
- *
+ * Thread-safe HTTP client built on Spring {@link RestClient} with the JDK {@link HttpClient} as
+ * default transport. Instances are immutable and safe to share across threads; use
+ * {@link HttpBeautify} for static convenience methods backed by a shared default instance.
  */
-public class HttpBeautifyClient {
+public final class HttpBeautifyClient {
 
-    private static Logger LOG = LoggerFactory.getLogger(HttpBeautifyClient.class);
+    private static final Logger LOG = LoggerFactory.getLogger(HttpBeautifyClient.class);
 
-    private static final String USER_AGENT = "User-Agent";
+    private static final MediaType MEDIA_JSON = new MediaType("application", "json", StandardCharsets.UTF_8);
 
-    private static final String CONTENT_TYPE = "Content-Type";
+    private static final MediaType MEDIA_XML = new MediaType("application", "xml", StandardCharsets.UTF_8);
 
-    private static final String ACCEPT = "Accept";
+    private static final MediaType MEDIA_PLAIN = new MediaType("text", "plain", StandardCharsets.UTF_8);
 
-    private static final String UTF_8 = "UTF-8";
+    private static final MediaType MEDIA_FORM = new MediaType("application", "x-www-form-urlencoded",
+            StandardCharsets.UTF_8);
 
-    private static final int CACHE = 1024;
+    private final HttpBeautifyConfig config;
 
-    private final CloseableHttpClient client;
+    private final RestClient restClient;
 
-    private HttpBeautifyClient() {
-        this.client = build();
+    private HttpBeautifyClient(HttpBeautifyConfig config) {
+        this.config = Objects.requireNonNull(config, "config");
+        this.restClient = createRestClient(config);
     }
 
-    public static CloseableHttpClient build() {
-        return build(HttpConfig.config());
+    public static Builder builder() {
+        return new Builder();
     }
 
-    public static CloseableHttpClient build(HttpConfig httpConfig) {
-        RequestConfig requestConfig = RequestConfig.custom().setSocketTimeout(httpConfig.getSocketTimeout())
-                .setConnectTimeout(httpConfig.getConnectTimeout())
-                .setConnectionRequestTimeout(httpConfig.getConnectRequestTimeout()).build();
-
-        // https://blog.csdn.net/qq_28929589/article/details/88284723
-        PoolingHttpClientConnectionManager manager = new PoolingHttpClientConnectionManager();
-        manager.setMaxTotal(httpConfig.getConnectPollMaxTotal());
-        manager.setDefaultMaxPerRoute(httpConfig.getConnectPollMaxPerRoute());
-        manager.setValidateAfterInactivity(1000 * 300);
-
-        return HttpClientBuilder.create().setDefaultRequestConfig(requestConfig).setConnectionManager(manager)
-                .setConnectionManagerShared(true).build();
+    public static HttpBeautifyClient create() {
+        return new HttpBeautifyClient(HttpBeautifyConfig.defaults());
     }
 
-    private static class LazzyHolder {
-        private static HttpBeautifyClient SINGLE = new HttpBeautifyClient();
+    public static HttpBeautifyClient create(HttpBeautifyConfig config) {
+        return new HttpBeautifyClient(config);
     }
 
-    private static HttpBeautifyClient self() {
-        return LazzyHolder.SINGLE;
+    public HttpBeautifyConfig config() {
+        return config;
     }
 
-    private String execute(HttpUriRequest request) {
-        if (client == null) {
-            throw new HttpBeautifyException("httpClient not init");
+    /**
+     * Access the underlying thread-safe {@link RestClient} for advanced use cases.
+     */
+    public RestClient restClient() {
+        return restClient;
+    }
+
+    private static RestClient createRestClient(HttpBeautifyConfig config) {
+        RestClient.Builder builder = RestClient.builder();
+        ClientHttpRequestFactory requestFactory = config.getRequestFactory();
+        if (requestFactory == null) {
+            HttpClient httpClient = HttpClient.newBuilder().connectTimeout(config.getConnectTimeout())
+                    .followRedirects(HttpClient.Redirect.NORMAL).build();
+            JdkClientHttpRequestFactory jdkFactory = new JdkClientHttpRequestFactory(httpClient);
+            jdkFactory.setReadTimeout(config.getReadTimeout());
+            jdkFactory.enableCompression(true);
+            requestFactory = jdkFactory;
         }
+        builder.requestFactory(requestFactory);
+        // Ensure multipart uploads work without requiring Jackson/XML converters on the classpath
+        builder.configureMessageConverters(clientBuilder -> clientBuilder.configureMessageConvertersList(converters -> {
+            converters.removeIf(converter -> converter instanceof MultipartHttpMessageConverter);
+            converters.add(0, new MultipartHttpMessageConverter());
+        }));
+        Consumer<RestClient.Builder> customizer = config.getRestClientCustomizer();
+        if (customizer != null) {
+            customizer.accept(builder);
+        }
+        return builder.build();
+    }
 
-        CloseableHttpResponse response = null;
-        String body = "";
+    private URI buildUri(String url, Map<String, String> params) {
+        Objects.requireNonNull(url, "url");
+        UriComponentsBuilder builder = UriComponentsBuilder.fromUriString(url);
+        if (params != null && params.isEmpty() == false) {
+            for (Entry<String, String> item : params.entrySet()) {
+                if (item.getKey() != null) {
+                    builder.queryParam(item.getKey(), item.getValue());
+                }
+            }
+        }
+        return builder.build().encode(StandardCharsets.UTF_8).toUri();
+    }
+
+    private void applyHeaders(RestClient.RequestHeadersSpec<?> spec, Map<String, String> headers, String accept) {
+        spec.headers(httpHeaders -> {
+            httpHeaders.set(HttpHeaders.USER_AGENT, config.getUserAgent());
+            if (accept != null) {
+                httpHeaders.set(HttpHeaders.ACCEPT, accept);
+            }
+            if (headers != null && headers.isEmpty() == false) {
+                for (Entry<String, String> item : headers.entrySet()) {
+                    if (item.getKey() != null) {
+                        httpHeaders.set(item.getKey(), item.getValue());
+                    }
+                }
+            }
+        });
+    }
+
+    private String execute(String method, String url, RestClient.RequestHeadersSpec<?> spec) {
         try {
-            response = client.execute(request);
-            StatusLine statusLine = response.getStatusLine();
-            int statusCode = statusLine.getStatusCode();
-            if (statusCode == 200) {
-                HttpEntity entity = response.getEntity();
-                body = EntityUtils.toString(entity, UTF_8);
-                EntityUtils.consume(entity);
-            } else {
-                LOG.error("statusCode:{}, reason:{}", statusCode, statusLine.getReasonPhrase());
-                throw new HttpBeautifyException(String.valueOf(statusCode));
+            String body = spec.retrieve().onStatus((HttpStatusCode status) -> status.is2xxSuccessful() == false,
+                    (request, response) -> {
+                        int statusCode = response.getStatusCode().value();
+                        LOG.error("statusCode:{}, method:{}, url:{}", statusCode, method, url);
+                        throw new HttpBeautifyException(String.valueOf(statusCode));
+                    }).body(String.class);
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("{} {} -> ok", method, url);
             }
+            return body == null ? "" : body;
+        } catch (HttpBeautifyException e) {
+            throw e;
         } catch (Exception e) {
-            LOG.error("execute", e);
+            LOG.error("execute error, method:{}, url:{}", method, url, e);
             throw new HttpBeautifyException(e);
-        } finally {
-            close(response);
-        }
-        return body;
-    }
-
-    private static void close(CloseableHttpResponse response) {
-        if (response != null) {
-            try {
-                response.close();
-            } catch (IOException e) {
-                LOG.error("response close", e);
-            }
         }
     }
 
     /**
-     * 不传递参数的get请求。
-     * 
-     * @param url
-     * @return
-     * @throws HttpBeautifyException
+     * 不传递参数的 GET 请求。
      */
-    public static String get(String url) throws HttpBeautifyException {
+    public String get(String url) throws HttpBeautifyException {
         return get(url, null, null);
     }
 
     /**
-     * 传递参数的get请求。
-     * 
-     * @param url
-     * @param params
-     * @return
-     * @throws HttpBeautifyException
+     * 传递参数的 GET 请求。
      */
-    public static String get(String url, Map<String, String> params) throws HttpBeautifyException {
+    public String get(String url, Map<String, String> params) throws HttpBeautifyException {
         return get(url, params, null);
     }
 
     /**
-     * 传递参数，且传递请求头的get请求。
-     * 
-     * @param url
-     * @param params
-     * @param headers
-     * @return
-     * @throws HttpBeautifyException
+     * 传递参数，且传递请求头的 GET 请求。
      */
-    public static String get(String url, Map<String, String> params, Map<String, String> headers)
+    public String get(String url, Map<String, String> params, Map<String, String> headers)
             throws HttpBeautifyException {
-        Objects.requireNonNull(url, "url");
-        if (params != null && params.isEmpty() == false) {
-            StringBuilder sb = new StringBuilder(url);
-            if (url.indexOf('?') < 0) {
-                sb.append("?");
-            } else {
-                sb.append("&");
-            }
-            for (Entry<String, String> item : params.entrySet()) {
-                sb.append(item.getKey()).append("=").append(item.getValue());
-                sb.append("&");
-            }
-            int length = sb.length();
-            url = sb.substring(0, length - 1);
-        }
-
-        HttpGet request = new HttpGet(url);
-        request.setHeader(USER_AGENT, HttpConfig.config().getUserAgent());
-        if (headers != null && headers.isEmpty() == false) {
-            for (Entry<String, String> item : headers.entrySet()) {
-                request.setHeader(item.getKey(), item.getValue());
-            }
-        }
-
-        return self().execute(request);
+        URI uri = buildUri(url, params);
+        RestClient.RequestHeadersSpec<?> spec = restClient.get().uri(uri);
+        applyHeaders(spec, headers, null);
+        return execute("GET", uri.toString(), spec);
     }
 
     /**
-     * 传递参数的postForm请求。
-     * 
-     * @param url
-     * @param params
-     * @return
-     * @throws HttpBeautifyException
+     * 传递参数的 postForm 请求。
      */
-    public static String postForm(String url, Map<String, String> params) throws HttpBeautifyException {
+    public String postForm(String url, Map<String, String> params) throws HttpBeautifyException {
         return postForm(url, params, null);
     }
 
     /**
-     * 传递参数，且传递请求头的postForm请求。
-     * 
-     * @param url
-     * @param params
-     * @param headers
-     * @return
-     * @throws HttpBeautifyException
+     * 传递参数，且传递请求头的 postForm 请求。
      */
-    public static String postForm(String url, Map<String, String> params, Map<String, String> headers)
+    public String postForm(String url, Map<String, String> params, Map<String, String> headers)
             throws HttpBeautifyException {
-        Objects.requireNonNull(url, "url");
-
-        HttpPost request = new HttpPost(url);
-        request.setHeader(USER_AGENT, HttpConfig.config().getUserAgent());
-        if (headers != null && headers.isEmpty() == false) {
-            for (Entry<String, String> item : headers.entrySet()) {
-                request.setHeader(item.getKey(), item.getValue());
-            }
-        }
-
-        List<NameValuePair> pairs = new ArrayList<NameValuePair>();
+        URI uri = buildUri(url, null);
+        MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         if (params != null && params.isEmpty() == false) {
             for (Entry<String, String> item : params.entrySet()) {
-                pairs.add(new BasicNameValuePair(item.getKey(), item.getValue()));
+                form.add(item.getKey(), item.getValue());
             }
         }
-        try {
-            request.setEntity(new UrlEncodedFormEntity(pairs));
-        } catch (UnsupportedEncodingException e) {
-            LOG.error("postForm error", e);
-            throw new HttpBeautifyException(e);
-        }
-
-        return self().execute(request);
+        RestClient.RequestBodySpec spec = restClient.post().uri(uri);
+        applyHeaders(spec, headers, null);
+        spec.contentType(MEDIA_FORM).body(form);
+        return execute("POST", uri.toString(), spec);
     }
 
-    /**
-     * @param url
-     * @param json
-     * @return
-     */
-    public static String postJson(String url, String json) {
-        Objects.requireNonNull(url, "url");
-        Objects.requireNonNull(json, "json");
-
+    public String postJson(String url, String json) {
         return postJson(url, json, null);
     }
 
-    public static String postJson(String url, String json, Map<String, String> headers) {
-        Objects.requireNonNull(url, "url");
+    public String postJson(String url, String json, Map<String, String> headers) {
         Objects.requireNonNull(json, "json");
-
-        HttpPost request = new HttpPost(url);
-        request.setHeader(USER_AGENT, HttpConfig.config().getUserAgent());
-        request.setHeader(ACCEPT, "application/json");
-        request.setHeader(CONTENT_TYPE, "application/json; charset=utf-8");
-        if (headers != null && headers.isEmpty() == false) {
-            for (Entry<String, String> item : headers.entrySet()) {
-                request.setHeader(item.getKey(), item.getValue());
-            }
-        }
-
-        try {
-            request.setEntity(new StringEntity(json, Charset.forName(UTF_8)));
-        } catch (Exception e) {
-            LOG.error("postJson error", e);
-            throw new HttpBeautifyException(e);
-        }
-        return self().execute(request);
+        URI uri = buildUri(url, null);
+        RestClient.RequestBodySpec spec = restClient.post().uri(uri);
+        applyHeaders(spec, headers, MediaType.APPLICATION_JSON_VALUE);
+        spec.contentType(MEDIA_JSON).body(json);
+        return execute("POST", uri.toString(), spec);
     }
 
-    public static String postXml(String url, String xml) {
-        Objects.requireNonNull(url, "url");
+    public String postXml(String url, String xml) {
+        return postXml(url, xml, null);
+    }
+
+    public String postXml(String url, String xml, Map<String, String> headers) {
         Objects.requireNonNull(xml, "xml");
-
-        return postXml(url, xml);
+        URI uri = buildUri(url, null);
+        RestClient.RequestBodySpec spec = restClient.post().uri(uri);
+        applyHeaders(spec, headers, null);
+        spec.contentType(MEDIA_XML).body(xml);
+        return execute("POST", uri.toString(), spec);
     }
 
-    public static String postXml(String url, String xml, Map<String, String> headers) {
-        Objects.requireNonNull(url, "url");
-        Objects.requireNonNull(xml, "xml");
-
-        HttpPost request = new HttpPost(url);
-        request.setHeader(USER_AGENT, HttpConfig.config().getUserAgent());
-        request.setHeader(CONTENT_TYPE, "application/xml; charset=utf-8");
-        if (headers != null && headers.isEmpty() == false) {
-            for (Entry<String, String> item : headers.entrySet()) {
-                request.setHeader(item.getKey(), item.getValue());
-            }
-        }
-
-        try {
-            request.setEntity(new StringEntity(xml, Charset.forName(UTF_8)));
-        } catch (Exception e) {
-            LOG.error("postJson error", e);
-            throw new HttpBeautifyException(e);
-        }
-        return self().execute(request);
+    public String postPlain(String url, String text) {
+        return postPlain(url, text, null);
     }
 
-    public static String uploadMedia(String url, Map<String, String> params, File file) throws HttpBeautifyException {
+    public String postPlain(String url, String text, Map<String, String> headers) {
+        Objects.requireNonNull(text, "text");
+        URI uri = buildUri(url, null);
+        RestClient.RequestBodySpec spec = restClient.post().uri(uri);
+        applyHeaders(spec, headers, null);
+        spec.contentType(MEDIA_PLAIN).body(text);
+        return execute("POST", uri.toString(), spec);
+    }
+
+    public String putJson(String url, String json) {
+        return putJson(url, json, null);
+    }
+
+    public String putJson(String url, String json, Map<String, String> headers) {
+        Objects.requireNonNull(json, "json");
+        URI uri = buildUri(url, null);
+        RestClient.RequestBodySpec spec = restClient.put().uri(uri);
+        applyHeaders(spec, headers, MediaType.APPLICATION_JSON_VALUE);
+        spec.contentType(MEDIA_JSON).body(json);
+        return execute("PUT", uri.toString(), spec);
+    }
+
+    public String uploadMedia(String url, Map<String, String> params, File file) throws HttpBeautifyException {
         return upload(url, params, file, "media");
     }
 
-    public static String uploadPic(String url, Map<String, String> params, File file) throws HttpBeautifyException {
+    public String uploadPic(String url, Map<String, String> params, File file) throws HttpBeautifyException {
         return upload(url, params, file, "pic");
     }
 
-    public static String uploadFile(String url, Map<String, String> params, File file) throws HttpBeautifyException {
+    public String uploadFile(String url, Map<String, String> params, File file) throws HttpBeautifyException {
         return upload(url, params, file, "file");
     }
 
-    public static String upload(String url, Map<String, String> params, File file, String fileKey)
+    public String upload(String url, Map<String, String> params, File file, String fileKey)
             throws HttpBeautifyException {
-        Objects.requireNonNull(url, "url");
-
-        throw new RuntimeException("TODO");
-//        MultipartBody.Builder multipartBuilder = new MultipartBody.Builder().setType(MultipartBody.FORM);
-//        if (file != null) {
-//            RequestBody fileBody = FormBody.create(file, MultipartBody.FORM);
-//            multipartBuilder.addFormDataPart(fileKey, file.getName(), fileBody);
-//            multipartBuilder.addFormDataPart("filename", file.getName());
-//            multipartBuilder.addFormDataPart("filelength", String.valueOf(file.length()));
-//        }
-//
-//        if (params != null && params.isEmpty() == false) {
-//            for (Entry<String, String> item : params.entrySet()) {
-//                multipartBuilder.addFormDataPart(item.getKey(), item.getValue());
-//            }
-//        }
-//        RequestBody multipartBody = multipartBuilder.build();
-//        Request.Builder requestBuilder = new Request.Builder();
-//
-//        Request request = requestBuilder.url(url).post(multipartBody).build();
-//
-
-//        return execute(request);
+        Objects.requireNonNull(fileKey, "fileKey");
+        URI uri = buildUri(url, null);
+        MultiValueMap<String, Object> parts = new LinkedMultiValueMap<>();
+        if (file != null) {
+            parts.add(fileKey, new FileSystemResource(file));
+            parts.add("filename", file.getName());
+            parts.add("filelength", String.valueOf(file.length()));
+        }
+        if (params != null && params.isEmpty() == false) {
+            for (Entry<String, String> item : params.entrySet()) {
+                parts.add(item.getKey(), item.getValue());
+            }
+        }
+        RestClient.RequestBodySpec spec = restClient.post().uri(uri);
+        applyHeaders(spec, null, null);
+        spec.contentType(MediaType.MULTIPART_FORM_DATA).body(parts);
+        return execute("POST", uri.toString(), spec);
     }
 
-    public static void download(String url, String filePath) {
+    public void download(String url, String filePath) {
         download(url, filePath, null);
     }
 
-    public static void download(String url, String filePath, Map<String, String> headers) {
-        Objects.requireNonNull(url, "url");
+    public void download(String url, String filePath, Map<String, String> headers) {
         Objects.requireNonNull(filePath, "filePath");
+        URI uri = buildUri(url, null);
+        RestClient.RequestHeadersSpec<?> spec = restClient.get().uri(uri);
+        applyHeaders(spec, headers, null);
         try {
-            HttpGet request = new HttpGet(url);
-            request.setHeader(USER_AGENT, HttpConfig.config().getUserAgent());
-            if (headers != null && headers.isEmpty() == false) {
-                for (Entry<String, String> item : headers.entrySet()) {
-                    request.setHeader(item.getKey(), item.getValue());
+            spec.exchange((request, response) -> {
+                int statusCode = response.getStatusCode().value();
+                if (statusCode < 200 || statusCode >= 300) {
+                    LOG.error("download statusCode:{}, url:{}", statusCode, uri);
+                    throw new HttpBeautifyException(String.valueOf(statusCode));
                 }
-            }
-            HttpResponse response = self().client.execute(request);
-
-            HttpEntity entity = response.getEntity();
-            InputStream is = entity.getContent();
-
-            File file = new File(filePath);
-            file.getParentFile().mkdirs();
-            FileOutputStream fileout = new FileOutputStream(file);
-            /**
-             * 根据实际运行效果 设置缓冲区大小
-             */
-            byte[] buffer = new byte[CACHE];
-            int ch = 0;
-            while ((ch = is.read(buffer)) != -1) {
-                fileout.write(buffer, 0, ch);
-            }
-            is.close();
-            fileout.flush();
-            fileout.close();
+                File file = new File(filePath);
+                File parent = file.getParentFile();
+                if (parent != null) {
+                    parent.mkdirs();
+                }
+                try (InputStream in = response.getBody(); FileOutputStream out = new FileOutputStream(file)) {
+                    in.transferTo(out);
+                }
+                return null;
+            });
+        } catch (HttpBeautifyException e) {
+            throw e;
         } catch (Exception e) {
-            LOG.error("download url:{}", url, e);
+            LOG.error("download error, url:{}", uri, e);
             throw new HttpBeautifyException(e);
-        } finally {
-            close(null);
+        }
+    }
+
+    public static final class Builder {
+
+        private final HttpBeautifyConfig.Builder configBuilder = HttpBeautifyConfig.builder();
+
+        private Builder() {
+        }
+
+        public Builder config(HttpBeautifyConfig config) {
+            Objects.requireNonNull(config, "config");
+            this.configBuilder.userAgent(config.getUserAgent()).connectTimeout(config.getConnectTimeout())
+                    .readTimeout(config.getReadTimeout());
+            if (config.getRequestFactory() != null) {
+                this.configBuilder.requestFactory(config.getRequestFactory());
+            }
+            if (config.getRestClientCustomizer() != null) {
+                this.configBuilder.restClientCustomizer(config.getRestClientCustomizer());
+            }
+            return this;
+        }
+
+        public Builder userAgent(String userAgent) {
+            this.configBuilder.userAgent(userAgent);
+            return this;
+        }
+
+        public Builder connectTimeout(Duration connectTimeout) {
+            this.configBuilder.connectTimeout(connectTimeout);
+            return this;
+        }
+
+        public Builder readTimeout(Duration readTimeout) {
+            this.configBuilder.readTimeout(readTimeout);
+            return this;
+        }
+
+        public Builder requestFactory(ClientHttpRequestFactory requestFactory) {
+            this.configBuilder.requestFactory(requestFactory);
+            return this;
+        }
+
+        public Builder restClientCustomizer(Consumer<RestClient.Builder> restClientCustomizer) {
+            this.configBuilder.restClientCustomizer(restClientCustomizer);
+            return this;
+        }
+
+        public HttpBeautifyClient build() {
+            return new HttpBeautifyClient(configBuilder.build());
         }
     }
 }

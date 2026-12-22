@@ -1,55 +1,214 @@
 package com.bytehonor.sdk.beautify.http.client;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.File;
-import java.util.HashMap;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
+import org.apache.hc.client5.http.impl.classic.HttpClients;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 
+import com.bytehonor.sdk.beautify.http.config.HttpBeautifyConfig;
 import com.bytehonor.sdk.beautify.http.exception.HttpBeautifyException;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
 
-public class HttpBeautifyClientTest {
+class HttpBeautifyClientTest {
 
-    private static final Logger LOG = LoggerFactory.getLogger(HttpBeautifyClientTest.class);
+    private static HttpServer server;
 
-    @Test
-    public void testGetString2() {
-        boolean isOk = true;
-        try {
-            // 测测header是否是浏览器的
-            Map<String, String> headers = new HashMap<String, String>();
-            headers.put("User-Agent", "Second");
-            String html = HttpBeautifyClient.get("https://vue.bytehonor.com", null, headers);
-            LOG.info("html:{}", html);
-        } catch (HttpBeautifyException e) {
-            LOG.error("xxxx", e);
-            isOk = false;
-        }
+    private static String baseUrl;
 
-        assertTrue(isOk, "*testStartThread*");
+    private static final AtomicReference<String> LAST_BODY = new AtomicReference<>("");
+
+    private static final AtomicReference<String> LAST_QUERY = new AtomicReference<>("");
+
+    private static final AtomicReference<String> LAST_UA = new AtomicReference<>("");
+
+    private static final AtomicReference<String> LAST_CUSTOM = new AtomicReference<>("");
+
+    private static final AtomicReference<String> LAST_CONTENT_TYPE = new AtomicReference<>("");
+
+    @BeforeAll
+    static void startServer() throws IOException {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/echo", exchange -> {
+            LAST_BODY.set(readBody(exchange));
+            LAST_QUERY.set(exchange.getRequestURI().getRawQuery());
+            LAST_UA.set(exchange.getRequestHeaders().getFirst("User-Agent"));
+            LAST_CUSTOM.set(exchange.getRequestHeaders().getFirst("X-Test"));
+            LAST_CONTENT_TYPE.set(exchange.getRequestHeaders().getFirst("Content-Type"));
+            respond(exchange, 200, "ok:" + exchange.getRequestMethod());
+        });
+        server.createContext("/status", exchange -> respond(exchange, 404, "not-found"));
+        server.createContext("/slow", exchange -> {
+            try {
+                Thread.sleep(1500L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            respond(exchange, 200, "slow");
+        });
+        server.createContext("/file", exchange -> respond(exchange, 200, "download-content-123"));
+        server.createContext("/forbidden", exchange -> respond(exchange, 403, "forbidden"));
+        server.start();
+        baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
     }
 
-//    @Test
-    public void testDownload() {
-        String url = "https://wx4.sinaimg.cn/orj480/9d6d01f9ly1gdmj3ac93vj20u0140u0x.jpg";
-        String path = "/Users/lijianqiang/data/testDownloadWeibo.jpg";
-        boolean isOk = true;
-        try {
-            // Referer: https://m.weibo.cn/detail/4854157586215881
-            Map<String, String> headers = new HashMap<String, String>();
-            headers.put("Referer", "https://m.weibo.cn/detail/4854157586215881");
-            HttpBeautifyClient.download(url, path, headers);
-            File file = new File(path);
-            isOk = file.exists();
-            LOG.info("isOk:{}", isOk);
-        } catch (Exception e) {
-            isOk = false;
-            LOG.error("testDownload", e);
+    @AfterAll
+    static void stopServer() {
+        if (server != null) {
+            server.stop(0);
         }
-        assertTrue(isOk, "testDownload");
+    }
+
+    @BeforeEach
+    void reset() {
+        LAST_BODY.set("");
+        LAST_QUERY.set("");
+        LAST_UA.set("");
+        LAST_CUSTOM.set("");
+        LAST_CONTENT_TYPE.set("");
+    }
+
+    @Test
+    void testGetWithParamsAndHeaders() {
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("a", "1");
+        params.put("b", "two words");
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("X-Test", "yes");
+        String result = HttpBeautify.get(baseUrl + "/echo?existing=0", params, headers);
+        assertEquals("ok:GET", result);
+        assertEquals("existing=0&a=1&b=two%20words", LAST_QUERY.get());
+        assertEquals(HttpBeautifyConfig.DEFAULT_USER_AGENT, LAST_UA.get());
+        assertEquals("yes", LAST_CUSTOM.get());
+    }
+
+    @Test
+    void testCustomUserAgentHeaderOverridesDefault() {
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("User-Agent", "CustomUA/1.0");
+        HttpBeautify.get(baseUrl + "/echo", null, headers);
+        assertEquals("CustomUA/1.0", LAST_UA.get());
+    }
+
+    @Test
+    void testPostForm() {
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("k1", "v1");
+        params.put("k2", "v 2");
+        String result = HttpBeautify.postForm(baseUrl + "/echo", params);
+        assertEquals("ok:POST", result);
+        assertTrue(LAST_CONTENT_TYPE.get().startsWith("application/x-www-form-urlencoded"));
+        assertEquals("k1=v1&k2=v+2", LAST_BODY.get());
+    }
+
+    @Test
+    void testPostJsonAndPutJson() {
+        assertEquals("ok:POST", HttpBeautify.postJson(baseUrl + "/echo", "{\"a\":1}"));
+        assertTrue(LAST_CONTENT_TYPE.get().startsWith("application/json"));
+        assertEquals("{\"a\":1}", LAST_BODY.get());
+
+        assertEquals("ok:PUT", HttpBeautify.putJson(baseUrl + "/echo", "{\"b\":2}", null));
+        assertTrue(LAST_CONTENT_TYPE.get().startsWith("application/json"));
+        assertEquals("{\"b\":2}", LAST_BODY.get());
+    }
+
+    @Test
+    void testPostXmlAndPlain() {
+        assertEquals("ok:POST", HttpBeautify.postXml(baseUrl + "/echo", "<a>1</a>"));
+        assertTrue(LAST_CONTENT_TYPE.get().startsWith("application/xml"));
+        assertEquals("<a>1</a>", LAST_BODY.get());
+
+        assertEquals("ok:POST", HttpBeautify.postPlain(baseUrl + "/echo", "hello"));
+        assertTrue(LAST_CONTENT_TYPE.get().startsWith("text/plain"));
+        assertEquals("hello", LAST_BODY.get());
+    }
+
+    @Test
+    void testUploadMultipart(@TempDir Path tempDir) throws IOException {
+        Path file = tempDir.resolve("demo.txt");
+        Files.writeString(file, "file-content-123", StandardCharsets.UTF_8);
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("k", "v");
+        String result = HttpBeautify.uploadPic(baseUrl + "/echo", params, file.toFile());
+        assertEquals("ok:POST", result);
+        assertTrue(LAST_CONTENT_TYPE.get().startsWith("multipart/form-data"));
+        String body = LAST_BODY.get();
+        assertTrue(body.contains("name=\"pic\""), body);
+        assertTrue(body.contains("filename=\"demo.txt\""), body);
+        assertTrue(body.contains("file-content-123"), body);
+        assertTrue(body.contains("name=\"filename\""), body);
+        assertTrue(body.contains("name=\"filelength\""), body);
+        assertTrue(body.contains("name=\"k\""), body);
+    }
+
+    @Test
+    void testDownload(@TempDir Path tempDir) throws IOException {
+        Path target = tempDir.resolve("nested/out.txt");
+        HttpBeautify.download(baseUrl + "/file", target.toString());
+        assertEquals("download-content-123", Files.readString(target, StandardCharsets.UTF_8));
+
+        assertThrows(HttpBeautifyException.class,
+                () -> HttpBeautify.download(baseUrl + "/forbidden", target.toString()));
+    }
+
+    @Test
+    void testNon2xxThrows() {
+        HttpBeautifyException ex = assertThrows(HttpBeautifyException.class,
+                () -> HttpBeautify.get(baseUrl + "/status"));
+        assertNotNull(ex);
+        assertThrows(HttpBeautifyException.class, () -> HttpBeautify.postJson(baseUrl + "/status", "{}"));
+    }
+
+    @Test
+    void testReadTimeout() {
+        HttpBeautifyClient client = HttpBeautifyClient.builder().readTimeout(Duration.ofMillis(300)).build();
+        assertThrows(HttpBeautifyException.class, () -> client.get(baseUrl + "/slow"));
+    }
+
+    @Test
+    void testCustomRequestFactoryWithApacheHttpClient5() {
+        HttpBeautifyConfig config = HttpBeautifyConfig.builder()
+                .requestFactory(new HttpComponentsClientHttpRequestFactory(HttpClients.createDefault())).build();
+        HttpBeautifyClient client = HttpBeautifyClient.create(config);
+        assertEquals("ok:GET", client.get(baseUrl + "/echo"));
+    }
+
+    @Test
+    void testCustomRestClientCustomizer() {
+        HttpBeautifyClient client = HttpBeautifyClient.builder()
+                .restClientCustomizer(builder -> builder.defaultHeader("X-Test", "from-customizer")).build();
+        assertEquals("ok:GET", client.get(baseUrl + "/echo"));
+    }
+
+    private static String readBody(HttpExchange exchange) throws IOException {
+        return new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+    }
+
+    private static void respond(HttpExchange exchange, int status, String body) throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=UTF-8");
+        exchange.sendResponseHeaders(status, bytes.length);
+        try (OutputStream os = exchange.getResponseBody()) {
+            os.write(bytes);
+        }
     }
 }

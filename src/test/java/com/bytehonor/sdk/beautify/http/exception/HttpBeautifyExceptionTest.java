@@ -1,14 +1,23 @@
 package com.bytehonor.sdk.beautify.http.exception;
 
-import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+
+import java.io.IOException;
 
 import org.junit.jupiter.api.Test;
 
-public class HttpBeautifyExceptionTest {
+class HttpBeautifyExceptionTest {
 
     @Test
-    public void testOkhttpBasicSdkException() {
-        fail("Not yet implemented");
-    }
+    void testConstructors() {
+        assertNull(new HttpBeautifyException().getMessage());
+        assertEquals("404", new HttpBeautifyException("404").getMessage());
 
+        IOException cause = new IOException("boom");
+        HttpBeautifyException wrapped = new HttpBeautifyException(cause);
+        assertInstanceOf(IOException.class, wrapped.getCause());
+        assertEquals(cause, wrapped.getCause());
+    }
 }
