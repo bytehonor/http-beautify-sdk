@@ -84,6 +84,10 @@ public final class HttpBeautifyClient {
 
     private static RestClient createRestClient(HttpBeautifyConfig config) {
         RestClient.Builder builder = RestClient.builder();
+        // 显式提供单一 Accept-Encoding 头。JDK HttpClient 在请求未设置该头时
+        // （Spring 的 JdkClientHttpRequest 启用压缩），会追加两个独立的头值
+        // gzip 与 deflate，部分服务端（如 www.szse.cn）会因此直接重置连接。
+        builder.defaultHeader(HttpHeaders.ACCEPT_ENCODING, "gzip, deflate");
         ClientHttpRequestFactory requestFactory = config.getRequestFactory();
         if (requestFactory == null) {
             HttpClient httpClient = HttpClient.newBuilder().connectTimeout(config.getConnectTimeout())

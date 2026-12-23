@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -45,6 +46,8 @@ class HttpBeautifyClientTest {
 
     private static final AtomicReference<String> LAST_CONTENT_TYPE = new AtomicReference<>("");
 
+    private static final AtomicReference<List<String>> LAST_ACCEPT_ENCODINGS = new AtomicReference<>(List.of());
+
     @BeforeAll
     static void startServer() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -54,6 +57,7 @@ class HttpBeautifyClientTest {
             LAST_UA.set(exchange.getRequestHeaders().getFirst("User-Agent"));
             LAST_CUSTOM.set(exchange.getRequestHeaders().getFirst("X-Test"));
             LAST_CONTENT_TYPE.set(exchange.getRequestHeaders().getFirst("Content-Type"));
+            LAST_ACCEPT_ENCODINGS.set(exchange.getRequestHeaders().getOrDefault("Accept-Encoding", List.of()));
             respond(exchange, 200, "ok:" + exchange.getRequestMethod());
         });
         server.createContext("/status", exchange -> respond(exchange, 404, "not-found"));
@@ -85,6 +89,7 @@ class HttpBeautifyClientTest {
         LAST_UA.set("");
         LAST_CUSTOM.set("");
         LAST_CONTENT_TYPE.set("");
+        LAST_ACCEPT_ENCODINGS.set(List.of());
     }
 
     @Test
@@ -182,6 +187,17 @@ class HttpBeautifyClientTest {
     void testReadTimeout() {
         HttpBeautifyClient client = HttpBeautifyClient.builder().readTimeout(Duration.ofMillis(300)).build();
         assertThrows(HttpBeautifyException.class, () -> client.get(baseUrl + "/slow"));
+    }
+
+    @Test
+    void testSingleAcceptEncodingHeader() {
+        HttpBeautify.get(baseUrl + "/echo");
+        assertEquals(List.of("gzip, deflate"), LAST_ACCEPT_ENCODINGS.get());
+
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("Accept-Encoding", "identity");
+        HttpBeautify.get(baseUrl + "/echo", null, headers);
+        assertEquals(List.of("identity"), LAST_ACCEPT_ENCODINGS.get());
     }
 
     @Test
