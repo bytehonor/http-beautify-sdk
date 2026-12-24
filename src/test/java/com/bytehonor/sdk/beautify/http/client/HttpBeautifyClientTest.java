@@ -48,6 +48,10 @@ class HttpBeautifyClientTest {
 
     private static final AtomicReference<List<String>> LAST_ACCEPT_ENCODINGS = new AtomicReference<>(List.of());
 
+    private static final AtomicReference<String> LAST_CONTENT_LENGTH = new AtomicReference<>("");
+
+    private static final AtomicReference<String> LAST_TRANSFER_ENCODING = new AtomicReference<>("");
+
     @BeforeAll
     static void startServer() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -58,6 +62,8 @@ class HttpBeautifyClientTest {
             LAST_CUSTOM.set(exchange.getRequestHeaders().getFirst("X-Test"));
             LAST_CONTENT_TYPE.set(exchange.getRequestHeaders().getFirst("Content-Type"));
             LAST_ACCEPT_ENCODINGS.set(exchange.getRequestHeaders().getOrDefault("Accept-Encoding", List.of()));
+            LAST_CONTENT_LENGTH.set(exchange.getRequestHeaders().getFirst("Content-Length"));
+            LAST_TRANSFER_ENCODING.set(exchange.getRequestHeaders().getFirst("Transfer-Encoding"));
             respond(exchange, 200, "ok:" + exchange.getRequestMethod());
         });
         server.createContext("/status", exchange -> respond(exchange, 404, "not-found"));
@@ -90,6 +96,8 @@ class HttpBeautifyClientTest {
         LAST_CUSTOM.set("");
         LAST_CONTENT_TYPE.set("");
         LAST_ACCEPT_ENCODINGS.set(List.of());
+        LAST_CONTENT_LENGTH.set("");
+        LAST_TRANSFER_ENCODING.set("");
     }
 
     @Test
@@ -156,6 +164,9 @@ class HttpBeautifyClientTest {
         String result = HttpBeautify.uploadPic(baseUrl + "/echo", params, file.toFile());
         assertEquals("ok:POST", result);
         assertTrue(LAST_CONTENT_TYPE.get().startsWith("multipart/form-data"));
+        assertTrue(LAST_CONTENT_LENGTH.get() != null && !LAST_CONTENT_LENGTH.get().isEmpty(),
+                "multipart upload should send Content-Length");
+        assertTrue(LAST_TRANSFER_ENCODING.get() == null, "multipart upload should not use chunked encoding");
         String body = LAST_BODY.get();
         assertTrue(body.contains("name=\"pic\""), body);
         assertTrue(body.contains("filename=\"demo.txt\""), body);

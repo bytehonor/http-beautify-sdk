@@ -1,8 +1,11 @@
 package com.bytehonor.sdk.beautify.http.client;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
@@ -14,8 +17,10 @@ import java.util.function.Consumer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.ResolvableType;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpOutputMessage;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpRequestFactory;
@@ -53,6 +58,8 @@ public final class HttpBeautifyClient {
     private final HttpBeautifyConfig config;
 
     private final RestClient restClient;
+
+    private final MultipartHttpMessageConverter multipartConverter = new MultipartHttpMessageConverter();
 
     private HttpBeautifyClient(HttpBeautifyConfig config) {
         this.config = Objects.requireNonNull(config, "config");
@@ -286,9 +293,31 @@ public final class HttpBeautifyClient {
                 parts.add(item.getKey(), item.getValue());
             }
         }
+        // 预先序列化 multipart body 为字节数组，使请求能够携带 Content-Length。
+        // 若直接以 StreamingHttpOutputMessage 交给 RestClient，JDK HttpClient 会使用
+        // Transfer-Encoding: chunked，部分服务端（如微信素材上传接口）会直接返回 412。
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        HttpHeaders partHeaders = new HttpHeaders();
+        HttpOutputMessage outputMessage = new HttpOutputMessage() {
+            @Override
+            public HttpHeaders getHeaders() {
+                return partHeaders;
+            }
+
+            @Override
+            public OutputStream getBody() {
+                return body;
+            }
+        };
+        try {
+            multipartConverter.write(parts, ResolvableType.forInstance(parts), MediaType.MULTIPART_FORM_DATA,
+                    outputMessage, null);
+        } catch (IOException e) {
+            throw new HttpBeautifyException(e);
+        }
         RestClient.RequestBodySpec spec = restClient.post().uri(uri);
         applyHeaders(spec, null, null);
-        spec.contentType(MediaType.MULTIPART_FORM_DATA).body(parts);
+        spec.contentType(partHeaders.getContentType()).body(body.toByteArray());
         return execute("POST", uri.toString(), spec);
     }
 
