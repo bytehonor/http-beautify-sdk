@@ -115,6 +115,41 @@ class HttpBeautifyClientTest {
     }
 
     @Test
+    void testGetWithPreEncodedUrlKeepsEscapes() {
+        String encoded = "%7B%22screen_name%22%3A%22elonmusk%22%7D";
+        String result = HttpBeautify.get(baseUrl + "/echo?variables=" + encoded + "&features=%7B%22a%22%3Atrue%7D");
+        assertEquals("ok:GET", result);
+        assertEquals("variables=" + encoded + "&features=%7B%22a%22%3Atrue%7D", LAST_QUERY.get());
+    }
+
+    @Test
+    void testGetWithPreEncodedUrlAndParams() {
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("a", "1");
+        params.put("b", "two words");
+        String result = HttpBeautify.get(
+                baseUrl + "/echo?variables=%7B%22screen_name%22%3A%22elonmusk%22%7D", params);
+        assertEquals("ok:GET", result);
+        assertEquals("variables=%7B%22screen_name%22%3A%22elonmusk%22%7D&a=1&b=two%20words", LAST_QUERY.get());
+    }
+
+    @Test
+    void testGetWithPreEncodedUrlAndRawChars() {
+        String result = HttpBeautify.get(baseUrl + "/echo?variables=%7B%22q%22%3A%22中文 空格%22%7D");
+        assertEquals("ok:GET", result);
+        assertEquals(
+                "variables=%7B%22q%22%3A%22%E4%B8%AD%E6%96%87%20%E7%A9%BA%E6%A0%BC%22%7D",
+                LAST_QUERY.get());
+    }
+
+    @Test
+    void testGetWithRawUrlEncodesOnce() {
+        String result = HttpBeautify.get(baseUrl + "/echo?q=中文 空格");
+        assertEquals("ok:GET", result);
+        assertEquals("q=%E4%B8%AD%E6%96%87%20%E7%A9%BA%E6%A0%BC", LAST_QUERY.get());
+    }
+
+    @Test
     void testCustomUserAgentHeaderOverridesDefault() {
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("User-Agent", "CustomUA/1.0");

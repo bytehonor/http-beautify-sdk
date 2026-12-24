@@ -30,9 +30,11 @@ import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriComponentsBuilder;
+import org.springframework.web.util.UriUtils;
 
 import com.bytehonor.sdk.beautify.http.config.HttpBeautifyConfig;
 import com.bytehonor.sdk.beautify.http.exception.HttpBeautifyException;
+import com.bytehonor.sdk.beautify.http.util.HttpBeautifyUtils;
 
 /**
  * Thread-safe HTTP client built on Spring {@link RestClient} with the JDK
@@ -120,15 +122,27 @@ public final class HttpBeautifyClient {
 
     private URI buildUri(String url, Map<String, String> params) {
         Objects.requireNonNull(url, "url");
-        UriComponentsBuilder builder = UriComponentsBuilder.fromUriString(url);
+        boolean preEncoded = HttpBeautifyUtils.isPreEncoded(url);
+        UriComponentsBuilder builder = UriComponentsBuilder
+                .fromUriString(preEncoded ? HttpBeautifyUtils.encodeIllegalChars(url) : url);
         if (params != null && params.isEmpty() == false) {
             for (Entry<String, String> item : params.entrySet()) {
                 if (item.getKey() != null) {
-                    builder.queryParam(item.getKey(), item.getValue());
+                    if (preEncoded) {
+                        // build(true) 不再对参数编码，这里先按查询参数规则编码一次
+                        String key = UriUtils.encodeQueryParam(item.getKey(), StandardCharsets.UTF_8);
+                        String value = item.getValue() == null ? null
+                                : UriUtils.encodeQueryParam(item.getValue(), StandardCharsets.UTF_8);
+                        builder.queryParam(key, value);
+                    } else {
+                        builder.queryParam(item.getKey(), item.getValue());
+                    }
                 }
             }
         }
-        return builder.build().encode(StandardCharsets.UTF_8).toUri();
+        // 已编码 URL 保留原有 %XX，避免二次编码；未编码 URL 沿用自动编码
+        return preEncoded ? builder.build(true).toUri()
+                : builder.build().encode(StandardCharsets.UTF_8).toUri();
     }
 
     private void applyHeaders(RestClient.RequestHeadersSpec<?> spec, Map<String, String> headers, String accept) {
