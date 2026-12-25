@@ -25,11 +25,18 @@ public final class HttpBeautifyConfig {
 
     public static final Duration DEFAULT_READ_TIMEOUT = Duration.ofSeconds(5);
 
+    /**
+     * HTTP/2 GOAWAY 重试次数默认值（1 次）。
+     */
+    public static final int DEFAULT_GOAWAY_RETRY = 1;
+
     private final String userAgent;
 
     private final Duration connectTimeout;
 
     private final Duration readTimeout;
+
+    private final int goAwayRetry;
 
     private final ClientHttpRequestFactory requestFactory;
 
@@ -39,6 +46,7 @@ public final class HttpBeautifyConfig {
         this.userAgent = builder.userAgent;
         this.connectTimeout = builder.connectTimeout;
         this.readTimeout = builder.readTimeout;
+        this.goAwayRetry = builder.goAwayRetry;
         this.requestFactory = builder.requestFactory;
         this.restClientCustomizer = builder.restClientCustomizer;
     }
@@ -75,6 +83,18 @@ public final class HttpBeautifyConfig {
     }
 
     /**
+     * HTTP/2 GOAWAY 重试次数（0 关闭，默认 1）。
+     * <p>
+     * 仅当 JDK HttpClient 在 HTTP/2 连接上收到服务端 GOAWAY 帧（{@code IOException} 消息以
+     * {@code ": GOAWAY received"} 结尾）时触发，且仅对幂等 GET 请求（含 download）生效；
+     * 非 2xx 状态码、超时、连接重置等其他异常一律不重试。
+     * </p>
+     */
+    public int getGoAwayRetry() {
+        return goAwayRetry;
+    }
+
+    /**
      * Custom request factory, or {@code null} when the default JDK HttpClient based factory is used.
      */
     public ClientHttpRequestFactory getRequestFactory() {
@@ -96,6 +116,8 @@ public final class HttpBeautifyConfig {
 
         private Duration readTimeout = DEFAULT_READ_TIMEOUT;
 
+        private int goAwayRetry = DEFAULT_GOAWAY_RETRY;
+
         private ClientHttpRequestFactory requestFactory;
 
         private Consumer<RestClient.Builder> restClientCustomizer;
@@ -115,6 +137,21 @@ public final class HttpBeautifyConfig {
 
         public Builder readTimeout(Duration readTimeout) {
             this.readTimeout = requireNonNegative(readTimeout, "readTimeout");
+            return this;
+        }
+
+        /**
+         * 设置 HTTP/2 GOAWAY 重试次数，只允许 0（关闭）或 1（默认）。
+         * <p>
+         * 该重试仅适用于 JDK HttpClient 收到的 HTTP/2 GOAWAY 帧，且只对幂等 GET 请求生效；
+         * 不用于业务状态码、超时或连接重置等异常。
+         * </p>
+         */
+        public Builder goAwayRetry(int goAwayRetry) {
+            if (goAwayRetry < 0 || goAwayRetry > 1) {
+                throw new IllegalArgumentException("goAwayRetry must be 0 or 1");
+            }
+            this.goAwayRetry = goAwayRetry;
             return this;
         }
 

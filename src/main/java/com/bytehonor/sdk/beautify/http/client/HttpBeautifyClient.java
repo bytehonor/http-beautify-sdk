@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -56,6 +57,11 @@ public final class HttpBeautifyClient {
 
     private static final MediaType MEDIA_FORM = new MediaType("application", "x-www-form-urlencoded",
             StandardCharsets.UTF_8);
+
+    /**
+     * 遍历异常 cause 链的最大深度，避免异常链异常时死循环。
+     */
+    private static final int MAX_CAUSE_DEPTH = 10;
 
     private final HttpBeautifyConfig config;
 
@@ -161,24 +167,76 @@ public final class HttpBeautifyClient {
         });
     }
 
-    private String execute(String method, String url, RestClient.RequestHeadersSpec<?> spec) {
-        try {
-            String body = spec.retrieve()
-                    .onStatus((HttpStatusCode status) -> status.is2xxSuccessful() == false, (request, response) -> {
-                        int statusCode = response.getStatusCode().value();
-                        LOG.error("statusCode:{}, method:{}, url:{}", statusCode, method, url);
-                        throw new HttpBeautifyException(String.valueOf(statusCode));
-                    }).body(String.class);
-            if (LOG.isDebugEnabled()) {
-                LOG.debug("{} {} -> ok", method, url);
+    /**
+     * 执行请求。仅当方法为幂等 GET 且命中 HTTP/2 GOAWAY 协议错误时，按配置重试。
+     * <p>
+     * 重试判定范围严格受限：只识别 JDK HttpClient 在 HTTP/2 连接收到 GOAWAY 帧后抛出的
+     * {@code IOException}（消息以 {@code ": GOAWAY received"} 结尾）。非 2xx 状态码、
+     * 超时、连接重置等其他异常一律不重试，由调用方按原有语义处理。
+     * </p>
+     *
+     * @param specSupplier 每次尝试重新构建请求 spec，确保重试使用新请求
+     */
+    private String execute(String method, String url, Supplier<RestClient.RequestHeadersSpec<?>> specSupplier) {
+        int maxRetries = isIdempotent(method) ? Math.max(0, config.getGoAwayRetry()) : 0;
+        for (int retry = 0;; retry++) {
+            try {
+                String body = specSupplier.get().retrieve()
+                        .onStatus((HttpStatusCode status) -> status.is2xxSuccessful() == false, (request, response) -> {
+                            int statusCode = response.getStatusCode().value();
+                            LOG.error("statusCode:{}, method:{}, url:{}", statusCode, method, url);
+                            throw new HttpBeautifyException(String.valueOf(statusCode));
+                        }).body(String.class);
+                if (LOG.isDebugEnabled()) {
+                    LOG.debug("{} {} -> ok", method, url);
+                }
+                return body == null ? "" : body;
+            } catch (HttpBeautifyException e) {
+                // 业务状态码等显式异常，不重试
+                throw e;
+            } catch (Exception e) {
+                if (retry < maxRetries && isGoAwayError(e)) {
+                    LOG.warn("GOAWAY received, retry {}/{}, method:{}, url:{}", retry + 1, maxRetries, method, url);
+                    continue;
+                }
+                LOG.error("execute error, method:{}, url:{}", method, url, e);
+                throw new HttpBeautifyException(e);
             }
-            return body == null ? "" : body;
-        } catch (HttpBeautifyException e) {
-            throw e;
-        } catch (Exception e) {
-            LOG.error("execute error, method:{}, url:{}", method, url, e);
-            throw new HttpBeautifyException(e);
         }
+    }
+
+    /**
+     * 仅幂等 GET 请求允许 GOAWAY 重试；POST/PUT/upload 等可能产生副作用的请求不重试。
+     */
+    private static boolean isIdempotent(String method) {
+        return "GET".equals(method);
+    }
+
+    /**
+     * 判断异常是否为 JDK HttpClient 的 HTTP/2 GOAWAY 协议错误。
+     * <p>
+     * 只接受 cause 链中 {@link IOException} 且消息为 {@code GOAWAY received} 或
+     * {@code ...: GOAWAY received} 的异常；不匹配业务异常、超时、连接重置等。
+     * </p>
+     */
+    private static boolean isGoAwayError(Throwable error) {
+        Throwable current = error;
+        int depth = 0;
+        while (current != null && depth < MAX_CAUSE_DEPTH) {
+            if (current instanceof IOException && isGoAwayMessage(current.getMessage())) {
+                return true;
+            }
+            current = current.getCause();
+            depth++;
+        }
+        return false;
+    }
+
+    private static boolean isGoAwayMessage(String message) {
+        if (message == null) {
+            return false;
+        }
+        return "GOAWAY received".equals(message) || message.endsWith(": GOAWAY received");
     }
 
     /**
@@ -200,9 +258,11 @@ public final class HttpBeautifyClient {
      */
     public String get(String url, Map<String, String> params, Map<String, String> headers) {
         URI uri = buildUri(url, params);
-        RestClient.RequestHeadersSpec<?> spec = restClient.get().uri(uri);
-        applyHeaders(spec, headers, null);
-        return execute("GET", uri.toString(), spec);
+        return execute("GET", uri.toString(), () -> {
+            RestClient.RequestHeadersSpec<?> spec = restClient.get().uri(uri);
+            applyHeaders(spec, headers, null);
+            return spec;
+        });
     }
 
     /**
@@ -223,10 +283,12 @@ public final class HttpBeautifyClient {
                 form.add(item.getKey(), item.getValue());
             }
         }
-        RestClient.RequestBodySpec spec = restClient.post().uri(uri);
-        applyHeaders(spec, headers, null);
-        spec.contentType(MEDIA_FORM).body(form);
-        return execute("POST", uri.toString(), spec);
+        return execute("POST", uri.toString(), () -> {
+            RestClient.RequestBodySpec spec = restClient.post().uri(uri);
+            applyHeaders(spec, headers, null);
+            spec.contentType(MEDIA_FORM).body(form);
+            return spec;
+        });
     }
 
     public String postJson(String url, String json) {
@@ -236,10 +298,12 @@ public final class HttpBeautifyClient {
     public String postJson(String url, String json, Map<String, String> headers) {
         Objects.requireNonNull(json, "json");
         URI uri = buildUri(url, null);
-        RestClient.RequestBodySpec spec = restClient.post().uri(uri);
-        applyHeaders(spec, headers, MediaType.APPLICATION_JSON_VALUE);
-        spec.contentType(MEDIA_JSON).body(json);
-        return execute("POST", uri.toString(), spec);
+        return execute("POST", uri.toString(), () -> {
+            RestClient.RequestBodySpec spec = restClient.post().uri(uri);
+            applyHeaders(spec, headers, MediaType.APPLICATION_JSON_VALUE);
+            spec.contentType(MEDIA_JSON).body(json);
+            return spec;
+        });
     }
 
     public String postXml(String url, String xml) {
@@ -249,10 +313,12 @@ public final class HttpBeautifyClient {
     public String postXml(String url, String xml, Map<String, String> headers) {
         Objects.requireNonNull(xml, "xml");
         URI uri = buildUri(url, null);
-        RestClient.RequestBodySpec spec = restClient.post().uri(uri);
-        applyHeaders(spec, headers, null);
-        spec.contentType(MEDIA_XML).body(xml);
-        return execute("POST", uri.toString(), spec);
+        return execute("POST", uri.toString(), () -> {
+            RestClient.RequestBodySpec spec = restClient.post().uri(uri);
+            applyHeaders(spec, headers, null);
+            spec.contentType(MEDIA_XML).body(xml);
+            return spec;
+        });
     }
 
     public String postPlain(String url, String text) {
@@ -262,10 +328,12 @@ public final class HttpBeautifyClient {
     public String postPlain(String url, String text, Map<String, String> headers) {
         Objects.requireNonNull(text, "text");
         URI uri = buildUri(url, null);
-        RestClient.RequestBodySpec spec = restClient.post().uri(uri);
-        applyHeaders(spec, headers, null);
-        spec.contentType(MEDIA_PLAIN).body(text);
-        return execute("POST", uri.toString(), spec);
+        return execute("POST", uri.toString(), () -> {
+            RestClient.RequestBodySpec spec = restClient.post().uri(uri);
+            applyHeaders(spec, headers, null);
+            spec.contentType(MEDIA_PLAIN).body(text);
+            return spec;
+        });
     }
 
     public String putJson(String url, String json) {
@@ -275,10 +343,12 @@ public final class HttpBeautifyClient {
     public String putJson(String url, String json, Map<String, String> headers) {
         Objects.requireNonNull(json, "json");
         URI uri = buildUri(url, null);
-        RestClient.RequestBodySpec spec = restClient.put().uri(uri);
-        applyHeaders(spec, headers, MediaType.APPLICATION_JSON_VALUE);
-        spec.contentType(MEDIA_JSON).body(json);
-        return execute("PUT", uri.toString(), spec);
+        return execute("PUT", uri.toString(), () -> {
+            RestClient.RequestBodySpec spec = restClient.put().uri(uri);
+            applyHeaders(spec, headers, MediaType.APPLICATION_JSON_VALUE);
+            spec.contentType(MEDIA_JSON).body(json);
+            return spec;
+        });
     }
 
     public String uploadMedia(String url, Map<String, String> params, File file) {
@@ -329,10 +399,13 @@ public final class HttpBeautifyClient {
         } catch (IOException e) {
             throw new HttpBeautifyException(e);
         }
-        RestClient.RequestBodySpec spec = restClient.post().uri(uri);
-        applyHeaders(spec, null, null);
-        spec.contentType(partHeaders.getContentType()).body(body.toByteArray());
-        return execute("POST", uri.toString(), spec);
+        byte[] bodyBytes = body.toByteArray();
+        return execute("POST", uri.toString(), () -> {
+            RestClient.RequestBodySpec spec = restClient.post().uri(uri);
+            applyHeaders(spec, null, null);
+            spec.contentType(partHeaders.getContentType()).body(bodyBytes);
+            return spec;
+        });
     }
 
     public void download(String url, String filePath) {
@@ -342,31 +415,44 @@ public final class HttpBeautifyClient {
     public void download(String url, String filePath, Map<String, String> headers) {
         Objects.requireNonNull(filePath, "filePath");
         URI uri = buildUri(url, null);
+        int maxRetries = Math.max(0, config.getGoAwayRetry());
+        for (int retry = 0;; retry++) {
+            try {
+                downloadOnce(uri, filePath, headers);
+                return;
+            } catch (HttpBeautifyException e) {
+                // 状态码等显式异常，不重试
+                throw e;
+            } catch (Exception e) {
+                if (retry < maxRetries && isGoAwayError(e)) {
+                    LOG.warn("GOAWAY received, retry {}/{}, method:GET, url:{}", retry + 1, maxRetries, uri);
+                    continue;
+                }
+                LOG.error("download error, url:{}", uri, e);
+                throw new HttpBeautifyException(e);
+            }
+        }
+    }
+
+    private void downloadOnce(URI uri, String filePath, Map<String, String> headers) {
         RestClient.RequestHeadersSpec<?> spec = restClient.get().uri(uri);
         applyHeaders(spec, headers, null);
-        try {
-            spec.exchange((request, response) -> {
-                int statusCode = response.getStatusCode().value();
-                if (statusCode < 200 || statusCode >= 300) {
-                    LOG.error("download statusCode:{}, url:{}", statusCode, uri);
-                    throw new HttpBeautifyException(String.valueOf(statusCode));
-                }
-                File file = new File(filePath);
-                File parent = file.getParentFile();
-                if (parent != null) {
-                    parent.mkdirs();
-                }
-                try (InputStream in = response.getBody(); FileOutputStream out = new FileOutputStream(file)) {
-                    in.transferTo(out);
-                }
-                return null;
-            });
-        } catch (HttpBeautifyException e) {
-            throw e;
-        } catch (Exception e) {
-            LOG.error("download error, url:{}", uri, e);
-            throw new HttpBeautifyException(e);
-        }
+        spec.exchange((request, response) -> {
+            int statusCode = response.getStatusCode().value();
+            if (statusCode < 200 || statusCode >= 300) {
+                LOG.error("download statusCode:{}, url:{}", statusCode, uri);
+                throw new HttpBeautifyException(String.valueOf(statusCode));
+            }
+            File file = new File(filePath);
+            File parent = file.getParentFile();
+            if (parent != null) {
+                parent.mkdirs();
+            }
+            try (InputStream in = response.getBody(); FileOutputStream out = new FileOutputStream(file)) {
+                in.transferTo(out);
+            }
+            return null;
+        });
     }
 
     public static final class Builder {
@@ -379,7 +465,7 @@ public final class HttpBeautifyClient {
         public Builder config(HttpBeautifyConfig config) {
             Objects.requireNonNull(config, "config");
             this.configBuilder.userAgent(config.getUserAgent()).connectTimeout(config.getConnectTimeout())
-                    .readTimeout(config.getReadTimeout());
+                    .readTimeout(config.getReadTimeout()).goAwayRetry(config.getGoAwayRetry());
             if (config.getRequestFactory() != null) {
                 this.configBuilder.requestFactory(config.getRequestFactory());
             }
@@ -401,6 +487,14 @@ public final class HttpBeautifyClient {
 
         public Builder readTimeout(Duration readTimeout) {
             this.configBuilder.readTimeout(readTimeout);
+            return this;
+        }
+
+        /**
+         * 设置 HTTP/2 GOAWAY 重试次数，只允许 0（关闭）或 1（默认）。
+         */
+        public Builder goAwayRetry(int goAwayRetry) {
+            this.configBuilder.goAwayRetry(goAwayRetry);
             return this;
         }
 
